@@ -1,0 +1,17 @@
+{
+  "epochs": 80,
+  "learning_rate": 0.001,
+  "time_step": 20,
+  "top_k": 8,
+  "num_stocks": 4829,
+  "train_period": "2016-01-04 ~ 2022-12-30",
+  "val_period": "2023-01-03 ~ 2024-06-28",
+  "best_metrics": {
+    "trial": 2,
+    "epoch": 16,
+    "train_loss": 0.7130161086718242,
+    "val_ic": 0.16887110442497383,
+    "val_acc": 0.5568589456979376
+  },
+  "trained_at": "2026-05-08T17:26:00.998754"
+}

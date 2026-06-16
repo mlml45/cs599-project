@@ -1,0 +1,58 @@
+# Web 框架
+fastapi
+uvicorn[standard]
+websockets
+python-multipart
+
+# LLM / Agent
+langchain-openai
+langchain-anthropic
+langchain-google-genai
+langchain-experimental
+langchain-community
+langgraph
+zhipuai
+
+# 数据分析
+numpy
+pandas
+scipy
+matplotlib
+timm
+einops
+stockstats
+yfinance
+akshare
+tushare
+
+# 数据源 API
+finnhub-python
+feedparser
+praw
+eodhd
+
+# 爬虫/解析
+beautifulsoup4
+lxml
+parsel
+
+# 回测
+backtrader
+
+# 导出
+openpyxl
+reportlab
+python-docx
+
+# 工具
+requests
+tqdm
+pytz
+rich
+questionary
+chromadb
+redis
+setuptools
+typing-extensions
+
+# 可选 chainlit

@@ -1,0 +1,1 @@
+{"status": "training", "current_epoch": 25, "total_epochs": 80, "loss": 0.403134, "val_ic": 0.164715, "val_acc": 0.555557, "updated_at": "2026-05-11T16:14:31.012222", "trial": 2, "val_top10_excess": 0.007678, "val_long_short_spread": 0.043276, "val_selection_score": 0.336366}

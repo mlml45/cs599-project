@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TradingAgents - 多模式股票分析平台</title>
+    <link rel="stylesheet" href="/css/app.css?v=20260512a">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>&#x1F4C8;</text></svg>">
+</head>
+<body>
+    <div id="app">
+        <div class="dot-pattern"></div>
+
+        <nav class="sidebar" :class="{collapsed: sidebarCollapsed}">
+            <div class="sidebar-header">
+                <div class="logo-icon">TA</div>
+                <h2 v-if="!sidebarCollapsed">TradingAgents</h2>
+            </div>
+            <ul class="nav-list">
+                <li
+                    v-for="item in navItems"
+                    :key="item.path"
+                    :class="{active: currentPage === item.path}"
+                    @click="navigate(item.path)"
+                >
+                    <span class="nav-icon">{{ item.icon }}</span>
+                    <span class="nav-label" v-if="!sidebarCollapsed">{{ item.label }}</span>
+                </li>
+            </ul>
+            <div class="sidebar-footer" @click="sidebarCollapsed = !sidebarCollapsed">
+                <span v-if="!sidebarCollapsed">收起侧栏</span>
+                <span v-else>&#9654;</span>
+            </div>
+        </nav>
+
+        <main class="main-content">
+            <div v-if="currentPage === 'dashboard'" class="page">
+                <h1>控制<span class="accent">中心</span></h1>
+                <div class="stats-cards">
+                    <div class="stat-card">
+                        <div class="stat-card-icon">&#x1F4CA;</div>
+                        <div class="stat-value">{{ stats.total || 0 }}</div>
+                        <div class="stat-label">总任务数</div>
+                    </div>
+                    <div class="stat-card running">
+                        <div class="stat-card-icon">&#x26A1;</div>
+                        <div class="stat-value">{{ stats.running || 0 }}</div>
+                        <div class="stat-label">运行中</div>
+                    </div>
+                    <div class="stat-card completed">
+                        <div class="stat-card-icon">&#x2705;</div>
+                        <div class="stat-value">{{ stats.completed || 0 }}</div>
+                        <div class="stat-label">已完成</div>
+                    </div>
+                    <div class="stat-card failed">
+                        <div class="stat-card-icon">&#x274C;</div>
+                        <div class="stat-value">{{ stats.failed || 0 }}</div>
+                        <div class="stat-label">失败</div>
+                    </div>
+                </div>
+
+                <div class="quick-actions">
+                    <button class="btn btn-primary btn-lg" @click="openDeepAriesFromDashboard">+ DeepAries 组合</button>
+                    <button class="btn btn-secondary btn-lg" @click="navigate('history')">查看历史任务</button>
+                </div>
+
+                <hr class="section-divider">
+
+                <h2>本地股票数据</h2>
+                <table class="data-table" v-if="localDataList.length">
+                    <thead>
+                        <tr><th>文件</th><th>市场</th><th>标的</th><th>数据量</th><th>日期范围</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="item in localDataList" :key="item.file">
+                            <td style="font-family:var(--font-mono);font-size:12px;">{{ item.file }}</td>
+                            <td>{{ marketLabel(item.market_type) }}</td>
+                            <td style="color:var(--signal-green);font-weight:600;">{{ item.ticker }}</td>
+                            <td>{{ item.total_rows }}</td>
+                            <td style="color:var(--steel-slate);">{{ item.date_range.start }} ~ {{ item.date_range.end }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div v-else class="empty-state">暂未发现本地 CSV 数据文件。</div>
+
+                <h2>最近任务</h2>
+                <table class="data-table" v-if="recentTasks.length">
+                    <thead>
+                        <tr><th>任务ID</th><th>类型</th><th>标的</th><th>日期</th><th>状态</th><th>操作</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="task in recentTasks" :key="task.task_id">
+                            <td style="font-family:var(--font-mono);font-size:12px;">{{ task.task_id }}</td>
+                            <td>{{ modeLabel(task.task_type) }}</td>
+                            <td>{{ task.tickers ? task.tickers.join(', ') : '-' }}</td>
+                            <td>{{ task.trade_date }}</td>
+                            <td><span :class="'status-badge ' + task.status">{{ statusLabel(task.status) }}</span></td>
+                            <td><button class="btn btn-sm" @click="viewTask(task.task_id)">查看</button></td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div v-else class="empty-state">暂无任务记录。</div>
+            </div>
+
+            <div v-if="currentPage === 'deeparies'" class="page">
+                <h1>DeepAries<span class="accent">组合</span></h1>
+                <form class="config-form" @submit.prevent="submitDeepAriesPortfolio">
+                    <div class="form-section">
+                        <h3>方法说明</h3>
+                        <div class="hint">
+                            DeepAries 作为独立方法线运行：准备数据、训练模型、选择调仓周期并输出组合权重。
+                        </div>
+                    </div>
+
+                    <div class="form-section">
+                        <h3>A 股股票池</h3>
+                        <div class="a-stock-selector">
+                            <button
+                                type="button"
+                                v-for="stock in deepariesAvailableStocks"
+                                :key="stock.ticker"
+                                :class="['btn', deepariesSelectedStocks.includes(stock.ticker) ? 'btn-primary' : 'btn-secondary']"
+                                @click="toggleDeepAriesStock(stock.ticker)"
+                            >
+                                {{ stock.file.replace('.csv', '') }}
+                            </button>
+                        </div>
+                        <div class="hint" v-if="deepariesSelectedStocks.length">
+                            已选 {{ deepariesSelectedStocks.length }} 只：{{ deepariesSelectedStocks.join(', ') }}
+                        </div>
+                    </div>
+
+                    <div class="form-section">
+                        <h3>训练配置</h3>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>数据起始日期</label>
+                                <input v-model="deepariesForm.start_date" type="date" :max="todayStr" required>
+                            </div>
+                            <div class="form-group">
+                                <label>决策日期</label>
+                                <input v-model="deepariesForm.trade_date" type="date" :min="deepariesForm.start_date" :max="todayStr" required>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>模型</label>
+                                <select v-model="deepariesForm.model">
+                                    <option value="iTransformer">iTransformer</option>
+                                    <option value="Transformer">Transformer</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>训练轮数</label>
+                                <input v-model.number="deepariesForm.train_epochs" type="number" min="1" max="50" step="1">
+                            </div>
+                            <div class="form-group">
+                                <label>设备</label>
+                                <select v-model="deepariesForm.use_gpu">
+                                    <option :value="true">GPU</option>
+                                    <option :value="false">CPU</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary btn-lg">开始 DeepAries 组合分析</button>
+                    </div>
+                </form>
+            </div>
+
+            <div v-if="currentPage === 'monitor'" class="page">
+                <h1>任务<span class="accent">监控</span></h1>
+                <div class="hint success" v-if="monitorTaskId">任务 ID：{{ monitorTaskId }}</div>
+                <div class="monitor-layout" v-if="monitorTask">
+                    <div class="monitor-progress">
+                        <h3>当前状态</h3>
+                        <div class="progress-stats">
+                            <span class="progress-text">{{ statusLabel(monitorTask.status) }}</span>
+                            <span>{{ modeLabel(monitorTask.task_type) }}</span>
+                        </div>
+                        <div class="hint">
+                            标的：{{ monitorTask.tickers ? monitorTask.tickers.join(', ') : '-' }}<br>
+                            分析日期：{{ monitorTask.trade_date }}
+                        </div>
+                        <div class="monitor-actions">
+                            <button class="btn btn-secondary" @click="refreshMonitor">刷新</button>
+                            <button class="btn btn-primary" v-if="monitorTask.status === 'completed'" @click="loadTaskResult(monitorTaskId)">查看结果</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="empty-state" v-else>暂无正在监控的任务。</div>
+            </div>
+
+            <div v-if="currentPage === 'result'" class="page">
+                <h1>结果<span class="accent">查看</span></h1>
+                <div v-if="resultData && resultPortfolio">
+                    <div class="hint success">
+                        任务 {{ resultData.task_id }} | {{ modeLabel(resultData.task_type) }} | {{ resultData.trade_date }}
+                    </div>
+
+                    <div class="form-section">
+                        <h3>组合权重</h3>
+                        <div style="display:flex;gap:16px;flex-wrap:wrap;">
+                            <div v-if="resultPortfolio.final_pie" style="flex:0 0 320px;">
+                                <img :src="'data:image/png;base64,' + resultPortfolio.final_pie" style="max-width:320px;width:100%;">
+                            </div>
+                            <div style="flex:1;min-width:280px;">
+                                <table class="data-table">
+                                    <thead><tr><th>股票</th><th>权重</th></tr></thead>
+                                    <tbody>
+                                        <tr v-for="ticker in Object.keys(resultPortfolio.final_weights || {})" :key="ticker">
+                                            <td style="font-family:var(--font-mono);font-weight:600;">{{ ticker }}</td>
+                                            <td>{{ ((resultPortfolio.final_weights[ticker] || 0) * 100).toFixed(2) }}%</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-section" v-if="resultPortfolio.selected_horizon_days || resultPortfolio.backtest_metrics">
+                        <h3>DeepAries 输出</h3>
+                        <div class="hint" v-if="resultPortfolio.selected_horizon_days">
+                            选中的调仓周期：{{ resultPortfolio.selected_horizon_days }} 天
+                        </div>
+                        <table class="data-table" v-if="resultPortfolio.backtest_metrics">
+                            <thead><tr><th>周期</th><th>累计收益</th><th>Sharpe</th><th>最大回撤</th></tr></thead>
+                            <tbody>
+                                <tr v-for="metric in resultPortfolio.backtest_metrics" :key="metric.horizon_days">
+                                    <td>{{ metric.horizon_days }} 天</td>
+                                    <td>{{ ((metric.return_rate || 0) * 100).toFixed(2) }}%</td>
+                                    <td>{{ (metric.sharpe_ratio || 0).toFixed(3) }}</td>
+                                    <td>{{ ((metric.max_drawdown || 0) * 100).toFixed(2) }}%</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="form-section" v-if="resultPortfolio.summary_report">
+                        <h3>摘要报告</h3>
+                        <div class="report-content" v-html="tryMarkdown(resultPortfolio.summary_report)"></div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button class="btn btn-secondary" @click="navigate('history')">返回历史任务</button>
+                    </div>
+                </div>
+                <div v-else class="empty-state">暂无结果数据。</div>
+            </div>
+
+            <div v-if="currentPage === 'history'" class="page">
+                <h1>历史<span class="accent">任务</span></h1>
+                <div class="toolbar">
+                    <button class="btn btn-secondary" @click="loadHistory">刷新</button>
+                </div>
+                <table class="data-table" v-if="historyTasks.length">
+                    <thead><tr><th>任务ID</th><th>类型</th><th>标的</th><th>日期</th><th>状态</th><th>操作</th></tr></thead>
+                    <tbody>
+                        <tr v-for="task in historyTasks" :key="task.task_id">
+                            <td style="font-family:var(--font-mono);font-size:12px;">{{ task.task_id }}</td>
+                            <td>{{ modeLabel(task.task_type) }}</td>
+                            <td>{{ task.tickers ? task.tickers.join(', ') : '-' }}</td>
+                            <td>{{ task.trade_date }}</td>
+                            <td><span :class="'status-badge ' + task.status">{{ statusLabel(task.status) }}</span></td>
+                            <td style="display:flex;gap:8px;">
+                                <button class="btn btn-sm" @click="viewTask(task.task_id)">查看</button>
+                                <button class="btn btn-sm" @click="openMonitor(task.task_id)">监控</button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div v-else class="empty-state">暂无任务。</div>
+            </div>
+
+            <div v-if="currentPage === 'settings'" class="page">
+                <h1>系统<span class="accent">设置</span></h1>
+                <div class="settings-section">
+                    <h3>API Keys</h3>
+                    <div class="form-group">
+                        <label>智谱 AI API Key</label>
+                        <input v-model="settings.zhipu_api_key" type="password" placeholder="留空则保持现有值">
+                    </div>
+                    <div class="form-group">
+                        <label>OpenAI API Key</label>
+                        <input v-model="settings.openai_api_key" type="password" placeholder="留空则保持现有值">
+                    </div>
+                    <div class="form-group">
+                        <label>DeepSeek API Key</label>
+                        <input v-model="settings.deepseek_api_key" type="password" placeholder="留空则保持现有值">
+                    </div>
+                    <button class="btn btn-primary" @click="saveSettings">保存设置</button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="https://lf26-cdn-tos.bytecdntp.com/cdn/expire-1-M/vue/3.2.31/vue.global.prod.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script>
+        if (typeof Vue === 'undefined') {
+            document.write('<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"><\/script>');
+        }
+    </script>
+    <script src="/js/app.js?v=20260512a"></script>
+</body>
+</html>

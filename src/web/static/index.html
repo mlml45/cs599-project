@@ -1,0 +1,1355 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TradingAgents - 多模式股票分析平台</title>
+    <link rel="stylesheet" href="/css/app.css?v=20260513a">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>&#x1F4C8;</text></svg>">
+</head>
+<body>
+    <div id="app">
+        <div class="dot-pattern"></div>
+
+        <!-- 侧边栏 -->
+        <nav class="sidebar" :class="{'collapsed': sidebarCollapsed}">
+            <div class="sidebar-header">
+                <div class="logo-icon">TA</div>
+                <h2 v-if="!sidebarCollapsed">TradingAgents</h2>
+            </div>
+            <ul class="nav-list">
+                <li v-for="item in navItems" :key="item.path"
+                    :class="{active: currentPage === item.path}"
+                    @click="navigate(item.path)">
+                    <span class="nav-icon">{{ item.icon }}</span>
+                    <span class="nav-label" v-if="!sidebarCollapsed">{{ item.label }}</span>
+                </li>
+            </ul>
+            <div class="sidebar-footer" @click="sidebarCollapsed = !sidebarCollapsed">
+                <span v-if="!sidebarCollapsed">收起侧栏</span>
+                <span v-else>&#9654;</span>
+            </div>
+        </nav>
+
+        <!-- 主内容区 -->
+        <main class="main-content">
+            <!-- 仪表盘 -->
+            <div v-if="currentPage === 'dashboard'" class="page" :key="'dashboard'">
+                <h1>控制<span class="accent">中心</span></h1>
+                <div class="stats-cards">
+                    <div class="stat-card">
+                        <div class="stat-card-icon">&#x1F4CA;</div>
+                        <div class="stat-value">{{ stats.total || 0 }}</div>
+                        <div class="stat-label">总任务数</div>
+                    </div>
+                    <div class="stat-card running">
+                        <div class="stat-card-icon">&#x26A1;</div>
+                        <div class="stat-value">{{ stats.running || 0 }}</div>
+                        <div class="stat-label">运行中</div>
+                    </div>
+                    <div class="stat-card completed">
+                        <div class="stat-card-icon">&#x2705;</div>
+                        <div class="stat-value">{{ stats.completed || 0 }}</div>
+                        <div class="stat-label">已完成</div>
+                    </div>
+                    <div class="stat-card failed">
+                        <div class="stat-card-icon">&#x274C;</div>
+                        <div class="stat-value">{{ stats.failed || 0 }}</div>
+                        <div class="stat-label">失败</div>
+                    </div>
+                </div>
+                <div class="quick-actions">
+                    <button class="btn btn-primary btn-lg" @click="navigate('single-stock')">+ 单股票分析</button>
+                    <button class="btn btn-secondary btn-lg" @click="navigate('multi-stock')">+ 多股票分析</button>
+                </div>
+
+                <hr class="section-divider">
+
+                <h2>可用数据</h2>
+                <table class="data-table" v-if="localDataList.length">
+                    <thead><tr><th>文件</th><th>市场</th><th>标的</th><th>数据量</th><th>日期范围</th></tr></thead>
+                    <tbody>
+                        <tr v-for="d in localDataList" :key="d.file">
+                            <td style="font-family:var(--font-mono);font-size:12px;">{{ d.file }}</td>
+                            <td><span :class="d.market_type==='a_stock' ? 'status-badge completed' : 'status-badge running'">{{ marketLabel(d.market_type) }}</span></td>
+                            <td style="color:var(--signal-green);font-weight:600;">{{ d.ticker }}</td>
+                            <td>{{ d.total_rows }} 条</td>
+                            <td style="color:var(--steel-slate);">{{ d.date_range.start }} ~ {{ d.date_range.end }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div v-else class="empty-state">暂无本地数据文件，请先上传 CSV 文件</div>
+
+                <h2>最近任务</h2>
+                <table class="data-table" v-if="recentTasks.length">
+                    <thead><tr><th>任务ID</th><th>类型</th><th>标的</th><th>日期</th><th>状态</th><th>操作</th></tr></thead>
+                    <tbody>
+                        <tr v-for="task in recentTasks" :key="task.task_id">
+                            <td style="font-family:var(--font-mono);font-size:12px;">{{ task.task_id }}</td>
+                            <td>{{ modeLabel(task.task_type) }}</td>
+                            <td>{{ task.tickers ? task.tickers.join(', ') : '-' }}</td>
+                            <td style="color:var(--steel-slate);">{{ task.trade_date }}</td>
+                            <td><span :class="'status-badge ' + task.status">{{ statusLabel(task.status) }}</span></td>
+                            <td><button class="btn btn-sm" @click="viewTask(task.task_id)">查看</button></td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div v-else class="empty-state">暂无任务记录</div>
+            </div>
+
+            <!-- 单股票分析 -->
+            <div v-if="currentPage === 'single-stock'" class="page" :key="'single-stock'">
+                <h1>单股票<span class="accent">分析</span></h1>
+                <form @submit.prevent="submitSingleStock" class="config-form">
+                    <!-- 数据源 -->
+                    <div class="form-section">
+                        <h3>数据源</h3>
+                        <div class="mode-tabs" style="margin-bottom:12px;">
+                            <button type="button" :class="['btn', marketFilter==='all' ? 'btn-primary' : 'btn-secondary']"
+                                @click="marketFilter='all'">全部</button>
+                            <button type="button" :class="['btn', marketFilter==='us_stock' ? 'btn-primary' : 'btn-secondary']"
+                                @click="marketFilter='us_stock'">美股</button>
+                            <button type="button" :class="['btn', marketFilter==='a_stock' ? 'btn-primary' : 'btn-secondary']"
+                                @click="marketFilter='a_stock'">A股</button>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group" style="flex:2">
+                                <label>选择 CSV 文件</label>
+                                <select v-model="singleForm.selected_file" @change="onFileChange">
+                                    <option value="">-- 请选择文件 --</option>
+                                    <option v-for="f in filteredLocalDataList" :key="f.file" :value="f.file">
+                                        [{{ marketLabel(f.market_type) }}] {{ f.file }} ({{ f.ticker }}, {{ f.total_rows }} 条, {{ f.date_range.start }} ~ {{ f.date_range.end }})
+                                    </option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="flex:1">
+                                <label>或上传新文件</label>
+                                <div class="file-upload-wrapper">
+                                    <input type="file" accept=".csv" @change="onFileUpload" class="file-input-hidden" ref="singleFileInput">
+                                    <button type="button" class="btn btn-secondary file-upload-btn" @click="singleFileInput && singleFileInput.click()">
+                                        <span class="upload-icon">&#128193;</span> 选择文件
+                                    </button>
+                                    <span class="file-upload-name" v-if="singleForm.selected_file">{{ singleForm.selected_file }}</span>
+                                    <span class="file-upload-name" v-else style="color:var(--steel-slate);">未选择文件</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="hint success" v-if="singleFileInfo && singleFileInfo.available">
+                            &#x2713; 已加载: {{ singleFileInfo.file }} | 市场: <span :style="{color: singleFileInfo.market_type==='a_stock' ? '#ff6b6b' : '#4ecdc4', fontWeight:600}">{{ marketLabel(singleFileInfo.market_type) }}</span> | 标的: {{ singleFileInfo.ticker }} | {{ singleFileInfo.total_rows }} 条
+                        </div>
+                    </div>
+
+                    <!-- 起止日期 -->
+                    <div class="form-section" v-if="singleFileInfo && singleFileInfo.available">
+                        <h3>分析日期范围</h3>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>起始日期</label>
+                                <input v-model="singleForm.start_date" type="date" required
+                                    :min="singleFileInfo?.date_range?.start" :max="singleForm.end_date || singleFileInfo?.date_range?.end">
+                            </div>
+                            <div class="form-group">
+                                <label>结束日期</label>
+                                <input v-model="singleForm.end_date" type="date" required
+                                    :min="singleForm.start_date || singleFileInfo?.date_range?.start" :max="singleFileInfo?.date_range?.end">
+                            </div>
+                        </div>
+                        <div class="hint">
+                            数据范围: {{ singleFileInfo?.date_range?.start || '未知' }} ~ {{ singleFileInfo?.date_range?.end || '未知' }}
+                            &nbsp;|&nbsp; 已选: {{ singleForm.start_date || '?' }} ~ {{ singleForm.end_date || '?' }}
+                        </div>
+                    </div>
+
+                    <!-- 分析师 -->
+                    <div class="form-section">
+                        <h3>分析师团队</h3>
+                        <div class="checkbox-group">
+                            <label v-for="a in analystOptions" :key="a.value">
+                                <input type="checkbox" :value="a.value" v-model="singleForm.analysts">
+                                <span>{{ a.label }}</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- 研究深度 -->
+                    <div class="form-section">
+                        <h3>研究深度</h3>
+                        <div class="radio-group">
+                            <label v-for="d in depthOptions" :key="d.value">
+                                <input type="radio" :value="d.value" v-model="singleForm.depth">
+                                <span>{{ d.label }}</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- LLM 配置 -->
+                    <div class="form-section">
+                        <h3>LLM 配置</h3>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>LLM 提供商
+                                    <span v-if="singleProviderBuiltIn" class="key-status built-in">内置 Key</span>
+                                    <span v-else class="key-status manual">需手动填 Key</span>
+                                </label>
+                                <select v-model="singleForm.llm_provider" @change="onProviderChange">
+                                    <option v-for="(p, id) in PROVIDER_PRESETS" :key="id" :value="id">{{ p.name }}</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>深度思考模型</label>
+                                <select v-model="singleForm.deep_think_llm">
+                                    <option v-for="m in singleDeepModels" :key="m" :value="m">{{ m }}</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>快速思考模型</label>
+                                <select v-model="singleForm.quick_think_llm">
+                                    <option v-for="m in singleQuickModels" :key="m" :value="m">{{ m }}</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group" v-if="!singleProviderBuiltIn">
+                            <label>API Key</label>
+                            <input v-model="singleForm.api_key" type="password" placeholder="输入 API Key">
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary btn-lg"
+                                :disabled="!singleFileInfo || !singleFileInfo.available">
+                            &#x25B6; 开始分析
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 多股票分析 -->
+            <div v-if="currentPage === 'multi-stock'" class="page" :key="'multi-stock'">
+                <h1>多股票<span class="accent">分析</span></h1>
+
+                <!-- 模式切换 -->
+                <div class="mode-tabs" style="margin-bottom:24px;">
+                    <button :class="['btn', multiAnalysisMode==='parallel' ? 'btn-primary' : 'btn-secondary']"
+                        @click="multiAnalysisMode='parallel'">并行分析</button>
+                    <button :class="['btn', multiAnalysisMode==='comparative' ? 'btn-primary' : 'btn-secondary']"
+                        @click="multiAnalysisMode='comparative'">对比分析（组合投资）</button>
+                    <button :class="['btn', multiAnalysisMode==='deeparies_portfolio' ? 'btn-primary' : 'btn-secondary']"
+                        @click="multiAnalysisMode='deeparies_portfolio'">DeepAries组合投资</button>
+                    <button :class="['btn', multiAnalysisMode==='gat_predict' ? 'btn-primary' : 'btn-secondary']"
+                        @click="multiAnalysisMode='gat_predict'; loadGATModelStatus()">GAT模型预测</button>
+                </div>
+
+                <!-- 并行分析表单 -->
+                <form v-if="multiAnalysisMode==='parallel'" @submit.prevent="submitMultiStock" class="config-form">
+                    <div class="form-section">
+                        <h3>股票列表 <span class="hint" style="margin-left:8px">每只股票可独立设置分析日期</span></h3>
+                        <div class="mode-tabs" style="margin-bottom:12px;">
+                            <button type="button" :class="['btn', marketFilter==='all' ? 'btn-primary' : 'btn-secondary']"
+                                @click="marketFilter='all'">全部</button>
+                            <button type="button" :class="['btn', marketFilter==='us_stock' ? 'btn-primary' : 'btn-secondary']"
+                                @click="marketFilter='us_stock'">美股</button>
+                            <button type="button" :class="['btn', marketFilter==='a_stock' ? 'btn-primary' : 'btn-secondary']"
+                                @click="marketFilter='a_stock'">A股</button>
+                        </div>
+                        <div class="multi-stock-table">
+                            <div class="multi-stock-header">
+                                <span style="flex:0 0 32px">#</span>
+                                <span style="flex:1">股票代码</span>
+                                <span style="flex:2">CSV 数据文件</span>
+                                <span style="flex:1">起始日期</span>
+                                <span style="flex:1">结束日期</span>
+                                <span style="flex:0 0 32px"></span>
+                            </div>
+                            <div v-for="(stock, idx) in multiForm.stocks" :key="idx" class="multi-stock-row">
+                                <span class="stock-index" style="flex:0 0 32px">{{ idx + 1 }}</span>
+                                <input v-model="stock.ticker" type="text" placeholder="如 AAPL"
+                                    style="flex:1" required>
+                                <select v-model="stock.file" @change="onMultiStockFileChange(idx)"
+                                    style="flex:2">
+                                    <option value="">（无本地文件）</option>
+                                    <option v-for="f in filteredLocalDataList" :key="f.file" :value="f.file">
+                                        [{{ marketLabel(f.market_type) }}] {{ f.ticker }}
+                                    </option>
+                                </select>
+                                <input v-model="stock.start_date" type="date" style="flex:1" required
+                                    :min="stock.min_date" :max="stock.end_date || stock.max_date">
+                                <input v-model="stock.end_date" type="date" style="flex:1" required
+                                    :min="stock.start_date || stock.min_date" :max="stock.max_date">
+                                <button type="button" class="btn-icon btn-danger" @click="removeMultiStock(idx)"
+                                    :disabled="multiForm.stocks.length <= 1" title="删除" style="flex:0 0 32px">&#x2715;</button>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-secondary" @click="addMultiStock"
+                            style="margin-top:8px">+ 添加股票</button>
+                    </div>
+                    <div class="form-section">
+                        <h3>LLM 配置</h3>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>LLM 提供商
+                                    <span v-if="multiProviderBuiltIn" class="key-status built-in">内置 Key</span>
+                                    <span v-else class="key-status manual">需手动填 Key</span>
+                                </label>
+                                <select v-model="multiForm.llm_provider" @change="onMultiProviderChange">
+                                    <option v-for="(p, id) in PROVIDER_PRESETS" :key="id" :value="id">{{ p.name }}</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>深度思考模型</label>
+                                <select v-model="multiForm.deep_think_llm">
+                                    <option v-for="m in multiDeepModels" :key="m" :value="m">{{ m }}</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>研究深度</label>
+                                <select v-model="multiForm.depth">
+                                    <option :value="1">浅度（1个月）</option>
+                                    <option :value="3">中度（3个月）</option>
+                                    <option :value="5">深度（6个月）</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary btn-lg">&#x25B6; 开始并行分析</button>
+                    </div>
+                </form>
+
+                <!-- 对比分析表单 — A 股组合投资 -->
+                <form v-if="multiAnalysisMode==='comparative'" @submit.prevent="submitPortfolio" class="config-form">
+                    <div class="form-section">
+                        <h3>A 股组合投资分析</h3>
+                        <div class="form-group">
+                            <label>选择 A 股（点击添加，至少 2 只）</label>
+                            <div class="a-stock-selector">
+                              <button v-for="s in filteredLocalDataList.filter(x=>x.market_type==='a_stock')" :key="s.file"
+                                :class="['btn', portfolioSelectedStocks.includes(s.ticker) ? 'btn-primary' : 'btn-secondary']"
+                                style="margin:2px;font-size:12px;" @click.prevent="togglePortfolioStock(s)">
+                                {{ s.file.replace('.csv','') }}
+                              </button>
+                            </div>
+                            <div v-if="portfolioSelectedStocks.length" class="hint" style="margin-top:8px;">
+                              已选 {{ portfolioSelectedStocks.length }} 只：{{ portfolioSelectedStocks.join(', ') }}
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>数据起始日期</label>
+                                <input v-model="compForm.start_date" type="date" required :max="todayStr">
+                            </div>
+                            <div class="form-group">
+                                <label>数据结束日期（决策日）</label>
+                                <input v-model="compForm.trade_date" type="date" required
+                                    :min="compForm.start_date" :max="todayStr">
+                            </div>
+                        </div>
+                        <div class="hint">点击温度候选切换当前报告；市场已包含技术/alpha，后端只保留三档 temperature 方案。</div>
+                    </div>
+                    <div class="form-section">
+                        <h3>分析配置</h3>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>分析深度</label>
+                                <select v-model="compForm.depth">
+                                    <option :value="1">浅度（1个月）</option>
+                                    <option :value="3">中度（3个月）</option>
+                                    <option :value="5">深度（6个月）</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>迭代轮次</label>
+                                <select v-model="compForm.rounds">
+                                    <option :value="3">3 轮</option>
+                                    <option :value="5">5 轮（推荐）</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="hint">后端会固定扫描三档 temperature，前端只负责展示结果，不再手动选择温度。</div>
+                    </div>
+                    <div class="form-section">
+                        <h3>LLM 配置</h3>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>LLM 提供商
+                                    <span v-if="compProviderBuiltIn" class="key-status built-in">内置 Key</span>
+                                    <span v-else class="key-status manual">需手动填 Key</span>
+                                </label>
+                                <select v-model="compForm.llm_provider" @change="onCompProviderChange">
+                                    <option v-for="(p, id) in PROVIDER_PRESETS" :key="id" :value="id">{{ p.name }}</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>深度思考模型</label>
+                                <select v-model="compForm.deep_think_llm">
+                                    <option v-for="m in compDeepModels" :key="m" :value="m">{{ m }}</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group" v-if="!compProviderBuiltIn">
+                            <label>API Key</label>
+                            <input v-model="compForm.api_key" type="password" placeholder="输入 API Key">
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary btn-lg">&#x25B6; 开始组合投资分析</button>
+                    </div>
+                </form>
+
+                <form v-if="multiAnalysisMode==='gat_predict'" @submit.prevent="submitGATPortfolio" class="config-form">
+                    <div class="form-section">
+                        <h3>GAT 预训练模型 <span class="hint" style="margin-left:8px">基于 qlib A 股数据训练</span></h3>
+                        <div v-if="!gatModelStatus.model_exists" style="color:#ff6b6b; margin:12px 0;">
+                            模型未训练，请先运行 <code>python train_gat_qlib.py</code>
+                        </div>
+                        <div v-else-if="gatModelStatus.loaded" style="color:#00d992; margin:12px 0;">
+                            模型已就绪 | 训练时间: {{ gatModelStatus.trained_at?.substring(0,10) }}
+                        </div>
+                        <div v-else style="color:#ffd93d; margin:12px 0;">模型文件存在但未加载</div>
+                    </div>
+
+                    <div class="form-section">
+                        <h3>A 股组合投资分析</h3>
+                        <div class="a-stock-selector">
+                            <button type="button" v-for="s in gatAvailableStocks" :key="s.ticker"
+                                :class="['btn', gatSelectedStocks.includes(s.ticker) ? 'btn-primary' : 'btn-secondary']"
+                                @click="toggleGATStock(s.ticker)">{{ s.file.replace('.csv','') }}</button>
+                        </div>
+                        <div class="hint" v-if="gatSelectedStocks.length > 0">
+                            已选 {{ gatSelectedStocks.length }} 只: {{ gatSelectedStocks.join(', ') }}
+                        </div>
+                    </div>
+
+                    <div class="form-section">
+                        <h3>分析配置</h3>
+                        <div class="form-row">
+                            <div class="form-group"><label>数据起始日期</label><input type="date" v-model="gatForm.start_date" required :max="todayStr"></div>
+                            <div class="form-group"><label>数据结束日期（决策日）</label><input type="date" v-model="gatForm.trade_date" required :min="gatForm.start_date" :max="todayStr"></div>
+                            <div class="form-group">
+                                <label>分析深度</label>
+                                <select v-model="gatForm.depth">
+                                    <option :value="1">浅度（1个月）</option>
+                                    <option :value="3">中度（3个月）</option>
+                                    <option :value="5">深度（6个月）</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>迭代轮次</label>
+                                <select v-model="gatForm.rounds">
+                                    <option :value="1">1轮</option>
+                                    <option :value="3">3轮</option>
+                                    <option :value="5">5轮（推荐）</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="hint">GAT 预训练模型先生成初始权重，后续沿用组合辩论、交易和风控流程。</div>
+                    </div>
+
+                    <div class="form-section">
+                        <h3>LLM 配置</h3>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>提供商</label>
+                                <select v-model="gatForm.llm_provider" @change="onGATProviderChange">
+                                    <option v-for="(p, id) in PROVIDER_PRESETS" :key="id" :value="id">{{ p.name }}</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>模型</label>
+                                <select v-model="gatForm.deep_think_llm">
+                                    <option v-for="m in gatDeepModels" :key="m" :value="m">{{ m }}</option>
+                                </select>
+                            </div>
+                            <div class="form-group" v-if="!gatProviderBuiltIn">
+                                <label>API Key</label>
+                                <input type="password" v-model="gatForm.api_key" placeholder="输入 API Key">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary btn-lg" :disabled="!gatModelStatus.loaded">&#x25B6; 开始 GAT 组合分析</button>
+                    </div>
+                </form>
+
+                <form v-if="multiAnalysisMode==='deeparies_portfolio'" @submit.prevent="submitDeepAriesPortfolio" class="config-form">
+                    <div class="form-section">
+                        <h3>DeepAries 独立组合方法</h3>
+                        <div class="hint">
+                            DeepAries 作为独立方法线运行：准备数据、训练模型、选择调仓周期并输出组合权重。
+                        </div>
+                    </div>
+
+                    <div class="form-section">
+                        <h3>A 股组合投资分析</h3>
+                        <div class="a-stock-selector">
+                            <button type="button" v-for="s in deepariesAvailableStocks" :key="s.ticker"
+                                :class="['btn', deepariesSelectedStocks.includes(s.ticker) ? 'btn-primary' : 'btn-secondary']"
+                                @click="toggleDeepAriesStock(s.ticker)">{{ s.file.replace('.csv','') }}</button>
+                        </div>
+                        <div class="hint" v-if="deepariesSelectedStocks.length > 0">
+                            已选 {{ deepariesSelectedStocks.length }} 只：{{ deepariesSelectedStocks.join(', ') }}
+                        </div>
+                    </div>
+
+                    <div class="form-section">
+                        <h3>分析配置</h3>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>数据起始日期</label>
+                                <input v-model="deepariesForm.start_date" type="date" :max="todayStr" required>
+                            </div>
+                            <div class="form-group">
+                                <label>数据结束日期（决策日）</label>
+                                <input v-model="deepariesForm.trade_date" type="date" :min="deepariesForm.start_date" :max="todayStr" required>
+                            </div>
+                            <div class="form-group">
+                                <label>模型</label>
+                                <select v-model="deepariesForm.model">
+                                    <option value="iTransformer">iTransformer</option>
+                                    <option value="Transformer">Transformer</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>训练轮数</label>
+                                <input v-model.number="deepariesForm.train_epochs" type="number" min="1" max="50" step="1">
+                            </div>
+                            <div class="form-group">
+                                <label>GPU</label>
+                                <select v-model="deepariesForm.use_gpu">
+                                    <option :value="true">启用</option>
+                                    <option :value="false">关闭</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary btn-lg">&#x25B6; 开始 DeepAries 组合分析</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 任务监控 -->
+            <div v-if="currentPage === 'monitor'" class="page" :key="'monitor'">
+                <h1>任务<span class="accent">监控</span> <span class="task-id-label">{{ monitorTaskId }}</span></h1>
+                <div class="monitor-layout">
+                    <div class="monitor-progress">
+                        <h3>执行进度</h3>
+                        <div class="progress-bar-container">
+                            <div class="progress-bar" :style="{width: progressPercent + '%'}"></div>
+                        </div>
+                        <div class="progress-stats">
+                            <span class="progress-text">{{ progressText }}</span>
+                            <span>{{ progressPercent }}%</span>
+                        </div>
+                        <div class="monitor-actions">
+                            <button class="btn btn-danger" @click="cancelMonitorTask"
+                                    v-if="monitorTask && monitorTask.status === 'running'">取消任务</button>
+                            <button class="btn btn-secondary" @click="refreshMonitor">刷新</button>
+                        </div>
+                    </div>
+                    <div class="monitor-log">
+                        <h3>实时日志</h3>
+                        <div class="log-container" ref="logContainer">
+                            <div v-for="(log, idx) in monitorLogs" :key="idx"
+                                 :class="'log-entry log-' + log.type">
+                                <span class="log-time">{{ log.time }}</span>
+                                <span class="log-msg">{{ log.message }}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <!-- 实时结果预览（每轮完成后自动加载） -->
+                <div v-if="portfolioOptData" style="margin-top:20px;">
+                    <h3 style="color:var(--signal-green);margin-bottom:12px;">实时结果预览</h3>
+                    <div v-if="portfolioOptData.summary_report" style="margin-bottom:16px;">
+                        <h4>分析师总结</h4>
+                        <div class="report-content" style="max-height:200px;overflow-y:auto;" v-html="tryMarkdown(portfolioOptData.summary_report)"></div>
+                    </div>
+                    <details v-if="portfolioOptData.debate_summary" style="margin-bottom:8px;">
+                        <summary style="cursor:pointer;color:var(--signal-green);font-weight:600;">辩论总结</summary>
+                        <div class="report-content" style="max-height:300px;overflow-y:auto;" v-html="tryMarkdown(portfolioOptData.debate_summary)"></div>
+                    </details>
+                    <details v-if="portfolioOptData.trading_plans && Object.keys(portfolioOptData.trading_plans).length" style="margin-bottom:8px;">
+                        <summary style="cursor:pointer;color:var(--signal-green);font-weight:600;">交易员方案</summary>
+                        <div v-for="(plan, tk) in portfolioOptData.trading_plans" :key="tk" style="margin:6px 0;">
+                            <strong style="color:var(--electric-blue);">{{ tk }}</strong>
+                            <div class="report-content trading-plan-content" style="max-height:200px;overflow-y:auto;" v-html="tryTradingPlanMarkdown(plan)"></div>
+                        </div>
+                    </details>
+                    <details v-if="portfolioOptData.risk_report" style="margin-bottom:8px;">
+                        <summary style="cursor:pointer;color:var(--signal-green);font-weight:600;">风控报告</summary>
+                        <div class="report-content" style="max-height:200px;overflow-y:auto;" v-html="tryMarkdown(portfolioOptData.risk_report)"></div>
+                    </details>
+                </div>
+            </div>
+
+            <!-- 结果展示 -->
+            <div v-if="currentPage === 'result'" class="page" :key="'result'">
+                <h1>分析<span class="accent">结果</span> <span class="task-id-label">{{ resultTaskId }}</span></h1>
+                <div v-if="resultData" class="result-layout">
+                    <div v-if="resultData.task_type === 'single_stock'" class="result-single">
+                        <div v-for="r in resultData.results" :key="r.ticker" class="result-section">
+                            <div class="single-report-header">
+                                <h2>{{ r.ticker }} 分析报告</h2>
+                                <div class="single-report-meta-lines" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 28px;">
+                                    <div class="single-report-meta-line" v-if="r.data.model_name" style="display:flex;align-items:baseline;gap:8px;min-width:0;line-height:1.7;">
+                                        <span class="single-report-meta-label-inline">模型名称：</span>
+                                        <span class="single-report-meta-value-inline">{{ r.data.model_name }}</span>
+                                    </div>
+                                    <div class="single-report-meta-line" style="display:flex;align-items:baseline;gap:8px;min-width:0;line-height:1.7;">
+                                        <span class="single-report-meta-label-inline">分析日期：</span>
+                                        <span class="single-report-meta-value-inline">{{ r.data.trade_date || resultData.trade_date || '-' }}</span>
+                                    </div>
+                                    <div class="single-report-meta-line" v-if="r.data.start_date" style="display:flex;align-items:baseline;gap:8px;min-width:0;line-height:1.7;">
+                                        <span class="single-report-meta-label-inline">数据范围：</span>
+                                        <span class="single-report-meta-value-inline">{{ r.data.start_date }} ~ {{ r.data.end_date }}</span>
+                                    </div>
+                                    <div class="single-report-meta-line" style="display:flex;align-items:baseline;gap:8px;min-width:0;line-height:1.7;">
+                                        <span class="single-report-meta-label-inline">分析深度：</span>
+                                        <span class="single-report-meta-value-inline">{{ resultData.depth_label || '浅度（1个月）' }}</span>
+                                    </div>
+                                    <div class="single-report-meta-line" v-if="resultData.completed_at" style="display:flex;align-items:baseline;gap:8px;min-width:0;line-height:1.7;">
+                                        <span class="single-report-meta-label-inline">生成时间：</span>
+                                        <span class="single-report-meta-value-inline">{{ resultData.completed_at?.substring(0,19).replace('T',' ') }}</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="result-signal" style="margin-top:24px;">
+                                交易信号: <strong :class="'signal-' + (r.data.signal || '').toLowerCase()">{{ r.data.signal || 'N/A' }}</strong>
+                            </div>
+                            <div class="report-tabs">
+                                <button v-for="(tab, idx) in reportTabs" :key="idx"
+                                    :class="['btn', activeReportTab === idx ? 'btn-primary' : 'btn-secondary']"
+                                    @click="activeReportTab = idx">{{ tab.label }}</button>
+                            </div>
+                            <div class="report-content" v-html="activeReportContent"></div>
+                            <!-- 回测分析 -->
+                            <div style="margin-top:20px;">
+                                <button class="btn btn-secondary" @click="runBacktest(r.ticker)"
+                                        :disabled="backtestLoading">
+                                    {{ backtestLoading ? '分析中...' : '回测分析' }}
+                                </button>
+                            </div>
+                            <div v-if="backtestData && backtestData.ticker === r.ticker" class="backtest-section" style="margin-top:16px;">
+                                <div v-if="!backtestData.can_backtest" class="hint" style="color:var(--warning-amber);">
+                                    {{ backtestData.message || '还无法进行回测分析' }}
+                                    <span v-if="backtestData.reason" style="display:block;font-size:12px;color:var(--steel-slate);">{{ backtestData.reason }}</span>
+                                </div>
+                                <div v-else>
+                                    <div class="backtest-price-info">
+                                        <span>起始价: ${{ backtestData.start_price }}</span>
+                                        <span>结束价: ${{ backtestData.end_price }}</span>
+                                        <span>交易天数: {{ backtestData.trading_days }}</span>
+                                    </div>
+                                    <div v-if="backtestReportHtml" class="report-content" style="margin-top:16px;" v-html="backtestReportHtml"></div>
+                                </div>
+                            </div>
+                            <!-- 回测历史 -->
+                            <div v-if="backtestHistory.filter(h => h.ticker === r.ticker).length > 0" style="margin-top:16px;">
+                                <h3 style="margin-bottom:8px;">回测历史</h3>
+                                <table class="data-table" style="font-size:12px;">
+                                    <thead><tr><th>标的</th><th>模型</th><th>收益率</th><th>总资产</th><th>时间</th><th>操作</th></tr></thead>
+                                    <tbody>
+                                        <tr v-for="h in backtestHistory.filter(h => h.ticker === r.ticker)" :key="h.backtest_id">
+                                            <td style="font-family:var(--font-mono);">{{ h.ticker }}</td>
+                                            <td>{{ h.model || h.provider || '-' }}</td>
+                                            <td :style="{color:(h.metrics?.total_return||0)>=0?'var(--signal-green)':'var(--danger-coral)'}">{{ h.metrics?.total_return != null ? (h.metrics.total_return >= 0 ? '+' : '') + h.metrics.total_return.toFixed(2) + '%' : '-' }}</td>
+                                            <td>${{ h.metrics?.final_assets ? h.metrics.final_assets.toLocaleString('en-US',{minimumFractionDigits:2}) : '-' }}</td>
+                                            <td>{{ h.backtest_at ? h.backtest_at.replace('T',' ').substring(0,19) : '-' }}</td>
+                                            <td style="display:flex;gap:4px;">
+                                                <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px;" @click="viewBacktestHistory(h)">查看</button>
+                                                <button class="btn btn-primary" style="padding:2px 8px;font-size:11px;" @click="exportBacktestPdf(h)">导出</button>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                    <div v-if="hasResultSection" class="result-summary">
+                        <!-- 成功结果表格 -->
+                        <table v-if="multiResultItems.length > 0" class="data-table">
+                            <thead><tr><th>#</th><th>标的</th><th>信号</th><th>操作</th></tr></thead>
+                            <tbody>
+                                <tr v-for="(r, idx) in multiResultItems" :key="idx">
+                                    <td>{{ idx + 1 }}</td>
+                                    <td style="font-family:var(--font-mono);font-weight:600;">{{ r.ticker }}</td>
+                                    <td><span :class="'status-badge ' + (r.signal === 'BUY' ? 'completed' : r.signal === 'SELL' ? 'failed' : 'pending')">{{ r.signal }}</span></td>
+                                    <td><button class="btn btn-secondary" style="padding:4px 12px;font-size:12px;"
+                                        @click="selectedMultiTicker = r.ticker; selectedMultiIdx = r._idx">查看报告</button></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <!-- 选中股票的详细报告 -->
+                        <div v-if="selectedMultiIdx !== null && multiSelectedResult" class="multi-result-card selected" style="margin-top:20px;">
+                            <div class="multi-result-detail" style="padding-top:16px;">
+                                <div class="result-header">
+                                    <h2>{{ selectedMultiTicker }} 分析报告</h2>
+                                    <div class="single-report-meta-lines" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 28px;">
+                                        <div class="single-report-meta-line" v-if="multiSelectedResult.data?.model_name" style="display:flex;align-items:baseline;gap:8px;min-width:0;line-height:1.7;">
+                                            <span class="single-report-meta-label-inline">模型名称：</span>
+                                            <span class="single-report-meta-value-inline">{{ multiSelectedResult.data.model_name }}</span>
+                                        </div>
+                                        <div class="single-report-meta-line" style="display:flex;align-items:baseline;gap:8px;min-width:0;line-height:1.7;">
+                                            <span class="single-report-meta-label-inline">分析日期：</span>
+                                            <span class="single-report-meta-value-inline">{{ multiSelectedResult.data?.trade_date || resultData.trade_date || '-' }}</span>
+                                        </div>
+                                        <div class="single-report-meta-line" v-if="multiSelectedResult.data?.start_date" style="display:flex;align-items:baseline;gap:8px;min-width:0;line-height:1.7;">
+                                            <span class="single-report-meta-label-inline">数据范围：</span>
+                                            <span class="single-report-meta-value-inline">{{ multiSelectedResult.data.start_date }} ~ {{ multiSelectedResult.data.end_date }}</span>
+                                        </div>
+                                        <div class="single-report-meta-line" style="display:flex;align-items:baseline;gap:8px;min-width:0;line-height:1.7;">
+                                            <span class="single-report-meta-label-inline">分析深度：</span>
+                                            <span class="single-report-meta-value-inline">{{ resultData.depth_label || '浅度（1个月）' }}</span>
+                                        </div>
+                                        <div class="single-report-meta-line" v-if="resultData.completed_at" style="display:flex;align-items:baseline;gap:8px;min-width:0;line-height:1.7;">
+                                            <span class="single-report-meta-label-inline">生成时间：</span>
+                                            <span class="single-report-meta-value-inline">{{ resultData.completed_at?.substring(0,19).replace('T',' ') }}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="result-signal" style="margin-top:24px;">
+                                    交易信号: <strong :class="'signal-' + (multiSelectedResult.data?.signal || '').toLowerCase()">{{ multiSelectedResult.data?.signal || 'N/A' }}</strong>
+                                </div>
+                                <div class="report-tabs">
+                                    <button v-for="(tab, idx) in reportTabs" :key="idx"
+                                        :class="['btn', activeReportTab === idx ? 'btn-primary' : 'btn-secondary']"
+                                        @click="activeReportTab = idx">{{ tab.label }}</button>
+                                </div>
+                                <div class="report-content" v-html="multiReportContent"></div>
+                                <!-- 回测分析 -->
+                                <div style="margin-top:20px;">
+                                    <button class="btn btn-secondary" @click="runBacktest(selectedMultiTicker)"
+                                            :disabled="backtestLoading">
+                                        {{ backtestLoading ? '计算中...' : '回测分析' }}
+                                    </button>
+                                </div>
+                                <div v-if="backtestData && backtestData.ticker === selectedMultiTicker" class="backtest-section" style="margin-top:16px;">
+                                    <div v-if="!backtestData.can_backtest" class="hint" style="color:var(--warning-amber);">
+                                        {{ backtestData.message || '还无法进行回测分析' }}
+                                        <span v-if="backtestData.reason" style="display:block;font-size:12px;color:var(--steel-slate);">{{ backtestData.reason }}</span>
+                                    </div>
+                                    <div v-else>
+                                        <div class="backtest-price-info">
+                                            <span>起始价: ${{ backtestData.start_price }}</span>
+                                            <span>结束价: ${{ backtestData.end_price }}</span>
+                                            <span>交易天数: {{ backtestData.trading_days }}</span>
+                                        </div>
+                                        <div v-if="backtestReportHtml" class="report-content" style="margin-top:16px;" v-html="backtestReportHtml"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <!-- 对比分析 - 组合投资方案 -->
+                        <div v-if="portfolioOptData" style="margin-top:24px;">
+                            <h2>组合投资分析结果</h2>
+                            <!-- 报告基本信息 -->
+                            <div style="background:var(--bg-elevated);border-radius:8px;padding:16px;margin-bottom:24px;">
+                                <div style="display:flex;flex-wrap:wrap;gap:16px;font-size:14px;">
+                                    <div><strong>决策日期：</strong>{{ portfolioOptData.trade_date }}</div>
+                                    <div><strong>预测目标：</strong>{{ portfolioOptData.target_prediction_date }}</div>
+                                    <div><strong>总资金：</strong>{{ (portfolioOptData.total_capital || 10000000).toLocaleString() }} 元</div>
+                                    <div><strong>标的数量：</strong>{{ portfolioOptData.tickers?.length || 0 }} 只</div>
+                                    <div v-if="portfolioOptData.model_name"><strong>分析模型：</strong>{{ portfolioOptData.model_name }}</div>
+                                    <div><strong>方法说明：</strong>{{ portfolioMethodMeta(portfolioOptData).label }}</div>
+                                </div>
+                                <div style="margin-top:8px;font-size:14px;">
+                                    <strong>股票池：</strong>
+                                    <span v-for="t in portfolioOptData.tickers" :key="t" style="display:inline-block;background:var(--bg-primary);border:1px solid var(--border-color);border-radius:4px;padding:2px 8px;margin:2px;font-family:var(--font-mono);font-size:12px;">{{ t }}</span>
+                                </div>
+                                <div style="margin-top:8px;font-size:13px;color:var(--text-secondary);">
+                                    {{ portfolioMethodMeta(portfolioOptData).flow }}
+                                </div>
+                            </div>
+                            <div class="report-content">
+                              <div v-if="portfolioWeightScan && portfolioStrategyRows.length" style="margin-bottom:24px;">
+                                  <h3 style="color:var(--signal-green);">候选参数组合</h3>
+                                  <div class="hint" style="margin-bottom:12px;">
+                                      点击任意 Temperature 行，只查看该温度对应的完整流程报告，不会把三档内容堆在一起。
+                                  </div>
+                                  <div style="display:flex;flex-wrap:wrap;gap:16px;margin-bottom:12px;">
+                                      <div style="padding:12px 14px;background:var(--bg-elevated);border-radius:8px;border:1px solid var(--border-color);">
+                                          当前查看温度: <strong>{{ portfolioSelectedStrategyRow ? portfolioStrategyLabel(portfolioSelectedStrategyRow) : portfolioWeightScan.selected_strategy }}</strong>
+                                      </div>
+                                      <div style="padding:12px 14px;background:var(--bg-elevated);border-radius:8px;border:1px solid var(--border-color);">
+                                          候选数量: <strong>{{ portfolioWeightScan.candidate_count }}</strong>
+                                      </div>
+                                      <div style="padding:12px 14px;background:var(--bg-elevated);border-radius:8px;border:1px solid var(--border-color);">
+                                          回测指标请到“回测分析”页统一查看
+                                      </div>
+                                  </div>
+                                  <table class="data-table">
+                                      <thead>
+                                          <tr>
+                                              <th>角色</th><th>组合名称</th><th>Temperature</th><th>权重层级概览</th>
+                                          </tr>
+                                      </thead>
+                                      <tbody>
+                                          <tr v-for="row in portfolioStrategyRows" :key="row.name"
+                                              @click="portfolioSelectedStrategy = row.name"
+                                              :style="{cursor:'pointer', background: portfolioSelectedStrategyRow?.name === row.name ? 'rgba(78,205,196,0.08)' : 'transparent'}">
+                                              <td>
+                                                  <span class="status-badge completed">#{{ row.rank }}</span>
+                                              </td>
+                                              <td style="font-weight:600;">{{ portfolioStrategyLabel(row) || row.name }}</td>
+                                              <td>
+                                                  <template v-if="row.params.temperature !== undefined">
+                                                      {{ (row.params.temperature || 0).toFixed(2) }}
+                                                  </template>
+                                              </td>
+                                              <td>{{ Object.entries(row.signals || {}).map(([tk, sig]) => `${tk}:${sig}`).join(' / ') }}</td>
+                                          </tr>
+                                      </tbody>
+                                  </table>
+                              </div>
+                              <!-- 评分 -->
+                                  <div v-if="portfolioOptData.stock_scores && Object.keys(portfolioOptData.stock_scores).length" style="margin-bottom:24px;">
+                                    <h3 style="color:var(--signal-green);">
+                                        {{ portfolioOptData.method === 'deeparies' ? '模型评分与建议权重' : '四类分析师评分（随 Temperature 切换）' }}
+                                    </h3>
+                                    <table class="data-table">
+                                        <thead>
+                                            <tr v-if="portfolioOptData.method === 'deeparies'">
+                                                <th>标的</th><th>模型评分</th><th>建议权重</th>
+                                            </tr>
+                                            <tr v-else>
+                                                <th>标的</th><th>市场</th><th>新闻</th><th>情绪</th><th>基本面</th><th>总分</th><th>权重</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="t in Object.keys(portfolioOptData.stock_scores || {})" :key="t">
+                                                <td style="font-family:var(--font-mono);font-weight:600;">{{ t }}</td>
+                                                <template v-if="portfolioOptData.method === 'deeparies'">
+                                                    <td>{{ portfolioOptData.stock_scores?.[t] !== undefined ? portfolioOptData.stock_scores[t].toFixed(2) : '-' }}</td>
+                                                    <td>{{ ((portfolioOptData.tech_scores?.[t] || 0) * 100).toFixed(2) }}%</td>
+                                                </template>
+                                                <template v-else>
+                                                    <td>{{ portfolioOptData.deterministic_scorecards?.[t]?.component_scores?.market !== undefined ? portfolioOptData.deterministic_scorecards?.[t]?.component_scores?.market.toFixed(2) : '-' }}</td>
+                                                    <td>{{ portfolioOptData.deterministic_scorecards?.[t]?.component_scores?.news !== undefined ? portfolioOptData.deterministic_scorecards?.[t]?.component_scores?.news.toFixed(2) : '-' }}</td>
+                                                    <td>{{ portfolioOptData.deterministic_scorecards?.[t]?.component_scores?.sentiment !== undefined ? portfolioOptData.deterministic_scorecards?.[t]?.component_scores?.sentiment.toFixed(2) : '-' }}</td>
+                                                    <td>{{ portfolioOptData.deterministic_scorecards?.[t]?.component_scores?.fundamentals !== undefined ? portfolioOptData.deterministic_scorecards?.[t]?.component_scores?.fundamentals.toFixed(2) : '-' }}</td>
+                                                    <td>{{ portfolioOptData.deterministic_raw_scores?.[t] !== undefined ? portfolioOptData.deterministic_raw_scores[t].toFixed(2) : (portfolioOptData.stock_scores?.[t] !== undefined ? portfolioOptData.stock_scores[t].toFixed(2) : '-') }}</td>
+                                                    <td>{{ portfolioSelectedStrategyRow?.weights?.[t] !== undefined ? portfolioSelectedStrategyRow.weights[t].toFixed(2) : (portfolioOptData.initial_weights?.[t] !== undefined ? portfolioOptData.initial_weights[t].toFixed(2) : '-') }}</td>
+                                                </template>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                              <div style="margin-bottom:24px;" v-if="portfolioSelectedStrategyRow">
+                                  <h3 style="color:var(--signal-green);">权重分配</h3>
+                                  <div style="display:flex;gap:20px;flex-wrap:wrap;">
+                                      <div v-if="portfolioSelectedStrategyRow.pie_chart || portfolioOptData.final_pie || portfolioOptData.initial_pie" style="flex:0 0 400px;text-align:center;">
+                                          <img :src="'data:image/png;base64,' + (portfolioSelectedStrategyRow.pie_chart || portfolioOptData.final_pie || portfolioOptData.initial_pie)" style="max-width:400px;width:100%;" />
+                                      </div>
+                                      <div style="flex:1;min-width:250px;">
+                                          <table class="data-table">
+                                              <thead><tr><th>标的</th><th>当前温度权重</th><th>权重层级</th></tr></thead>
+                                              <tbody>
+                                                  <tr v-for="t in Object.keys(portfolioSelectedStrategyRow.weights || {})" :key="t">
+                                                      <td style="font-family:var(--font-mono);font-weight:600;">{{ t }}</td>
+                                                      <td>{{ ((portfolioSelectedStrategyRow.weights[t] || 0) * 100).toFixed(2) }}%</td>
+                                                      <td>{{ portfolioSelectedStrategyRow.signals?.[t] || '-' }}</td>
+                                                  </tr>
+                                              </tbody>
+                                          </table>
+                                          <div style="margin-top:8px;padding:8px;background:var(--bg-elevated);border-radius:6px;">
+                                              当前温度: <strong>{{ portfolioStrategyLabel(portfolioSelectedStrategyRow) }}</strong>
+                                          </div>
+                                      </div>
+                                  </div>
+                              </div>
+                              <div v-if="portfolioSelectedStrategyRow" style="margin-bottom:24px;">
+                                  <h3 style="color:var(--signal-green);">组合详情：{{ portfolioStrategyLabel(portfolioSelectedStrategyRow) }}</h3>
+                                  <div style="display:flex;flex-wrap:wrap;gap:16px;margin-bottom:12px;">
+                                      <div style="padding:12px 14px;background:var(--bg-elevated);border-radius:8px;border:1px solid var(--border-color);">
+                                          <template v-if="portfolioSelectedStrategyRow.params.temperature !== undefined">
+                                              参数: Temperature={{ (portfolioSelectedStrategyRow.params.temperature || 0).toFixed(2) }}
+                                          </template>
+                                      </div>
+                                      <div style="padding:12px 14px;background:var(--bg-elevated);border-radius:8px;border:1px solid var(--border-color);">
+                                          该组合的收益和风险指标请到“回测分析”页查看
+                                      </div>
+                                  </div>
+                                  <details v-if="portfolioSelectedStrategyRow.analysis_summary" style="margin-bottom:12px;">
+                                      <summary style="cursor:pointer;color:var(--signal-green);font-weight:600;">查看该组合分析摘要</summary>
+                                      <div class="report-content trading-plan-content" style="max-height:260px;overflow-y:auto;" v-html="tryTradingPlanMarkdown(portfolioSelectedStrategyRow.analysis_summary)"></div>
+                                  </details>
+                                  <details v-if="portfolioSelectedStrategyRow.summary_report || Object.keys(portfolioSelectedStrategyRow.stock_reports || {}).length" style="margin-bottom:12px;">
+                                      <summary style="cursor:pointer;color:var(--electric-blue);font-weight:600;">查看该组合四类分析师报告</summary>
+                                      <div v-if="portfolioSelectedStrategyRow.summary_report" class="report-content" style="max-height:260px;overflow-y:auto;" v-html="tryMarkdown(portfolioSelectedStrategyRow.summary_report)"></div>
+                                      <div v-for="(report, ticker) in portfolioSelectedStrategyRow.stock_reports" :key="ticker" style="margin-top:12px;border:1px solid var(--border-color);border-radius:8px;padding:12px;">
+                                          <h4 style="color:var(--electric-blue);">{{ ticker }}</h4>
+                                          <div v-for="(content, analyst) in report" :key="analyst" style="margin-bottom:8px;">
+                                              <details open>
+                                                  <summary style="cursor:pointer;font-weight:600;margin-bottom:4px;">{{ {market:'技术分析',news:'新闻分析',sentiment:'情绪分析',fundamentals:'基本面分析'}[analyst] || analyst }}</summary>
+                                                  <div class="report-content" style="max-height:260px;overflow-y:auto;" v-html="tryMarkdown(content)"></div>
+                                              </details>
+                                          </div>
+                                      </div>
+                                  </details>
+                                  <details v-if="portfolioSelectedStrategyRow.debate_summary" style="margin-bottom:12px;">
+                                      <summary style="cursor:pointer;color:var(--electric-blue);font-weight:600;">查看该组合辩论总结</summary>
+                                      <div class="report-content trading-plan-content" style="max-height:260px;overflow-y:auto;" v-html="tryMarkdown(portfolioSelectedStrategyRow.debate_summary)"></div>
+                                  </details>
+                                  <table class="data-table" style="margin-bottom:12px;">
+                                      <thead><tr><th>标的</th><th>该组合权重</th><th>交易决策</th></tr></thead>
+                                      <tbody>
+                                          <tr v-for="t in Object.keys(portfolioSelectedStrategyRow.weights || {})" :key="t">
+                                              <td style="font-family:var(--font-mono);font-weight:600;">{{ t }}</td>
+                                              <td>{{ ((portfolioSelectedStrategyRow.weights[t] || 0) * 100).toFixed(2) }}%</td>
+                                              <td>{{ portfolioSelectedStrategyRow.signals?.[t] || '-' }}</td>
+                                          </tr>
+                                      </tbody>
+                                  </table>
+                                  <details style="margin-bottom:8px;">
+                                      <summary style="cursor:pointer;color:var(--electric-blue);font-weight:600;">查看该组合交易员方案</summary>
+                                      <div v-for="(plan, tk) in portfolioSelectedStrategyRow.trading_plans" :key="tk" style="margin:6px 0;">
+                                          <strong style="color:var(--electric-blue);">{{ tk }}</strong>
+                                          <div class="report-content trading-plan-content" style="max-height:200px;overflow-y:auto;" v-html="tryTradingPlanMarkdown(plan)"></div>
+                                      </div>
+                                  </details>
+                                  <details v-if="portfolioSelectedStrategyRow.risk_report" style="margin-bottom:8px;">
+                                      <summary style="cursor:pointer;color:var(--signal-green);font-weight:600;">查看该组合风控报告</summary>
+                                      <div class="report-content trading-plan-content" style="max-height:260px;overflow-y:auto;" v-html="tryMarkdown(portfolioSelectedStrategyRow.risk_report)"></div>
+                                  </details>
+                              </div>
+                                <!-- 组合执行主报告：仅非分析师组合任务展示 -->
+                                <details v-if="portfolioOptData.method !== 'analyst_temperature_scan' && portfolioOptData.summary_report" style="margin-bottom:24px;">
+                                    <summary style="cursor:pointer;color:var(--signal-green);font-weight:600;">
+                                        {{ portfolioOptData.method === 'deeparies' ? '模型输出摘要' : '分析师总结报告' }}
+                                    </summary>
+                                    <div class="report-content" v-html="tryMarkdown(portfolioOptData.summary_report)"></div>
+                                </details>
+                                <!-- 各股分析师报告：仅非分析师组合任务展示 -->
+                                <div v-if="portfolioOptData.method !== 'analyst_temperature_scan' && portfolioOptData.stock_reports && Object.keys(portfolioOptData.stock_reports).length" style="margin-bottom:24px;">
+                                    <h3 style="color:var(--signal-green);">各股分析报告</h3>
+                                    <div v-for="(report, ticker) in portfolioOptData.stock_reports" :key="ticker" style="margin-bottom:16px;border:1px solid var(--border-color);border-radius:8px;padding:12px;">
+                                        <h4 style="color:var(--electric-blue);">{{ ticker }}</h4>
+                                        <div v-for="(content, analyst) in report" :key="analyst" style="margin-bottom:8px;">
+                                            <details open>
+                                                <summary style="cursor:pointer;font-weight:600;margin-bottom:4px;">{{ {market:'技术分析',news:'新闻分析',sentiment:'情绪分析',fundamentals:'基本面分析'}[analyst] || analyst }}</summary>
+                                                <div class="report-content" style="max-height:300px;overflow-y:auto;" v-html="tryMarkdown(content)"></div>
+                                            </details>
+                                        </div>
+                                    </div>
+                                </div>
+                                <!-- 辩论报告：仅非分析师组合任务展示 -->
+                                <details v-if="portfolioOptData.method !== 'analyst_temperature_scan' && portfolioOptData.debate_summary" style="margin-bottom:24px;">
+                                    <summary style="cursor:pointer;color:var(--signal-green);font-weight:600;">查看主组合辩论总结</summary>
+                                    <div class="report-content" v-html="tryMarkdown(portfolioOptData.debate_summary)"></div>
+                                </details>
+                                <details v-if="portfolioOptData.method !== 'analyst_temperature_scan' && portfolioOptData.debate_history" style="margin-bottom:24px;">
+                                    <summary style="cursor:pointer;color:var(--electric-blue);font-weight:600;">查看辩论详细记录</summary>
+                                    <div class="report-content" style="max-height:500px;overflow-y:auto;" v-html="tryMarkdown(portfolioOptData.debate_history)"></div>
+                                </details>
+                                <!-- 交易员报告：仅非分析师组合任务展示 -->
+                                <details v-if="portfolioOptData.method !== 'analyst_temperature_scan' && portfolioOptData.trading_plans && Object.keys(portfolioOptData.trading_plans).length" style="margin-bottom:24px;">
+                                    <summary style="cursor:pointer;color:var(--signal-green);font-weight:600;">查看主组合交易员方案</summary>
+                                    <div v-for="(plan, tk) in portfolioOptData.trading_plans" :key="tk" style="margin-bottom:16px;border:1px solid var(--border-color);border-radius:8px;padding:12px;">
+                                        <h4 style="color:var(--electric-blue);">{{ tk }}</h4>
+                                        <div class="report-content trading-plan-content" v-html="tryTradingPlanMarkdown(plan)"></div>
+                                    </div>
+                                </details>
+                                <!-- 风控报告：仅非分析师组合任务展示 -->
+                                <details v-if="portfolioOptData.method !== 'analyst_temperature_scan' && portfolioOptData.risk_report" style="margin-bottom:24px;">
+                                    <summary style="cursor:pointer;color:var(--signal-green);font-weight:600;">
+                                        {{ portfolioOptData.method === 'deeparies' ? '回测风险概览' : '查看主组合风控报告' }}
+                                    </summary>
+                                    <div class="report-content" v-html="tryMarkdown(portfolioOptData.risk_report)"></div>
+                                </details>
+                            </div>
+                        </div>
+                        <!-- 原对比分析结果（兼容旧任务） -->
+                        <div v-if="!portfolioOptData && portfolioData" style="margin-top:24px;">
+                            <h2>组合投资方案</h2>
+                            <div class="report-content">
+                                <div v-if="portfolioData.adjusted_weights && Object.keys(portfolioData.adjusted_weights).length" style="margin-bottom:16px;">
+                                    <h3 style="color:var(--signal-green);">调仓后权重</h3>
+                                    <table class="data-table">
+                                        <thead><tr><th>标的</th><th>权重</th></tr></thead>
+                                        <tbody>
+                                            <tr v-for="(w, tk) in portfolioData.adjusted_weights" :key="tk">
+                                                <td style="font-family:var(--font-mono);font-weight:600;">{{ tk }}</td>
+                                                <td>{{ (w * 100).toFixed(2) }}%</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div v-if="portfolioData.investment_ranking" style="margin-bottom:16px;">
+                                    <h3 style="color:var(--signal-green);">投资排序</h3>
+                                    <div v-html="tryMarkdown(portfolioData.investment_ranking)"></div>
+                                </div>
+                                <div v-if="portfolioData.portfolio_risk_report" style="margin-bottom:16px;">
+                                    <h3 style="color:var(--signal-green);">组合风控报告</h3>
+                                    <div v-html="tryMarkdown(portfolioData.portfolio_risk_report)"></div>
+                                </div>
+                                <div v-if="portfolioData.final_portfolio_plan" style="margin-bottom:16px;">
+                                    <h3 style="color:var(--signal-green);">最终组合方案</h3>
+                                    <div v-html="tryMarkdown(portfolioData.final_portfolio_plan)"></div>
+                                </div>
+                                <div v-if="portfolioData.industry_comparison_report" style="margin-bottom:16px;">
+                                    <h3 style="color:var(--signal-green);">行业对比分析</h3>
+                                    <div v-html="tryMarkdown(portfolioData.industry_comparison_report)"></div>
+                                </div>
+                                <div v-if="portfolioData.debate_summary" style="margin-bottom:16px;">
+                                    <h3 style="color:var(--signal-green);">辩论总结</h3>
+                                    <div v-html="tryMarkdown(portfolioData.debate_summary)"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="result-actions">
+                        <button class="btn btn-primary" @click="exportResult('pdf')">导出 PDF</button>
+                        <button class="btn btn-primary" @click="exportResult('word')">导出 Word</button>
+                        <button class="btn btn-secondary" @click="exportResult('excel')">导出 Excel</button>
+                    </div>
+                </div>
+                <div v-else class="loading">正在加载结果...</div>
+            </div>
+
+            <!-- 历史任务 -->
+            <div v-if="currentPage === 'history'" class="page" :key="'history'">
+                <h1>历史<span class="accent">任务</span></h1>
+                <div class="filter-bar">
+                    <select v-model="historyFilter.type">
+                        <option value="">全部类型</option>
+                        <option value="single_stock">单股票</option>
+                        <option value="serial_multi">多股票串行</option>
+                        <option value="comparative">多股票对比</option>
+                        <option value="portfolio">组合投资</option>
+                    </select>
+                    <select v-model="historyFilter.status">
+                        <option value="">全部状态</option>
+                        <option value="completed">已完成</option>
+                        <option value="failed">失败</option>
+                        <option value="running">运行中</option>
+                    </select>
+                    <button class="btn btn-secondary" @click="loadHistory">刷新</button>
+                </div>
+                <div style="margin:12px 0 14px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                    <div style="font-size:13px;color:var(--snow-white);font-weight:700;">
+                        当前已加载 {{ historyTasks.length }} / {{ historyTasksTotal }} 条历史任务
+                    </div>
+                    <div v-if="historyTasksHasMore" style="font-size:12px;color:var(--steel-slate);">
+                        更早的报告还在下面，继续点“加载更早任务”
+                    </div>
+                </div>
+                <table class="data-table" v-if="historyTasks.length">
+                    <thead><tr><th>任务ID</th><th>类型</th><th>标的</th><th>日期</th><th>状态</th><th>操作</th></tr></thead>
+                    <tbody>
+                        <tr v-for="t in historyTasks" :key="t.task_id">
+                            <td style="font-family:var(--font-mono);font-size:12px;">{{ t.task_id }}</td>
+                            <td>{{ modeLabel(t.task_type) }}</td>
+                            <td>{{ t.tickers ? t.tickers.join(', ') : '-' }}</td>
+                            <td style="color:var(--steel-slate);">{{ t.trade_date }}</td>
+                            <td><span :class="'status-badge ' + t.status">{{ statusLabel(t.status) }}</span></td>
+                            <td style="display:flex;gap:6px;">
+                                <button class="btn btn-sm" @click="viewTask(t.task_id)">查看</button>
+                                <button class="btn btn-sm btn-secondary" @click="rerunTask(t)">复用</button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div v-if="historyTasks.length" style="margin-top:12px;display:flex;justify-content:flex-end;">
+                    <button v-if="historyTasksHasMore" class="btn btn-primary" @click="loadMoreHistoryTasks()" :disabled="historyTasksLoading">
+                        {{ historyTasksLoading ? '正在加载更早任务...' : '加载更早任务' }}
+                    </button>
+                    <div v-else style="font-size:12px;color:var(--steel-slate);">已加载完当前筛选条件下的历史任务</div>
+                </div>
+                <div v-else class="empty-state">暂无历史任务</div>
+            </div>
+
+            <!-- 回测分析 -->
+            <div v-if="currentPage === 'backtest'" class="page" :key="'backtest'">
+                <h1>回测<span class="accent">分析</span></h1>
+                <div class="form-section">
+                    <h3>选择已完成的分析任务</h3>
+                    <select v-model="backtestSelectedTask" @change="selectBacktestTask(backtestSelectedTask)" class="styled-select">
+                        <option :value="null">-- 请选择任务 --</option>
+                        <option v-for="t in backtestTasks" :key="t.task_id" :value="t.task_id">
+                            {{ t.task_id.substring(0,8) }} | {{ t.tickers ? t.tickers.join(', ') : '-' }} | {{ modeLabel(t.task_type) }} | {{ t.trade_date }} | {{ t.completed_at?.substring(0,16).replace('T',' ') || t.created_at?.substring(0,16).replace('T',' ') }}
+                        </option>
+                    </select>
+                    <div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                        <div style="font-size:12px;color:var(--steel-slate);">
+                            当前已加载 {{ backtestTasks.length }} / {{ backtestTasksTotal }} 条已完成任务
+                        </div>
+                        <button v-if="backtestTasksHasMore" class="btn btn-primary" style="padding:8px 18px;white-space:nowrap;" @click="loadMoreBacktestTasks()" :disabled="backtestTasksLoading">
+                            {{ backtestTasksLoading ? '正在加载更早任务...' : '加载更早任务' }}
+                        </button>
+                        <div v-else-if="backtestTasks.length > 0" style="font-size:12px;color:var(--steel-slate);">
+                            已加载完当前可用任务
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="isPortfolioBacktestTask" class="form-section">
+                    <h3>组合权重真实收益评估</h3>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>主任务</label>
+                            <div class="hint success">
+                                {{ backtestSelectedTaskMeta?.tickers ? backtestSelectedTaskMeta.tickers.join(', ') : '-' }}
+                                | {{ modeLabel(backtestSelectedTaskMeta?.task_type) }}
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>对比任务（可选）</label>
+                            <select v-model="backtestCompareTask">
+                                <option value="">-- 不对比，仅评估当前任务 --</option>
+                                <option v-for="t in portfolioBacktestCandidates" :key="t.task_id" :value="t.task_id">
+                                    {{ t.task_id.substring(0,8) }} | {{ t.tickers ? t.tickers.join(', ') : '-' }} | {{ modeLabel(t.task_type) }} | {{ t.trade_date }}
+                                </option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="hint" style="margin-bottom:12px;">
+                        分析师组合任务会把候选参数组合与等权基线统一放入真实持有期评估；GAT 与 DeepAries 任务仍展示其初始/最终权重对比。
+                    </div>
+                    <button class="btn btn-primary" @click="runPortfolioWeightBacktest" :disabled="portfolioBacktestLoading">
+                        {{ portfolioBacktestLoading ? '评估中...' : '运行真实收益评估' }}
+                    </button>
+                </div>
+
+                <div v-if="backtestTickerResults.length > 0" class="form-section">
+                    <h3>选择标的进行回测</h3>
+                    <table class="data-table">
+                        <thead><tr><th>标的</th><th>信号</th><th>分析日期</th><th>预测目标日</th><th>操作</th></tr></thead>
+                        <tbody>
+                            <tr v-for="item in backtestTickerResults" :key="item.ticker">
+                                <td style="font-family:var(--font-mono);font-weight:600;">{{ item.ticker }}</td>
+                                <td><span :class="'status-badge ' + (item.signal === 'BUY' ? 'completed' : item.signal === 'SELL' ? 'failed' : 'pending')">{{ item.signal }}</span></td>
+                                <td>{{ item.trade_date }}</td>
+                                <td>{{ item.target_date || '(未记录)' }}</td>
+                                <td><button class="btn btn-primary" style="padding:4px 16px;" @click="runBacktest(item.ticker)"
+                                    :disabled="backtestLoading">{{ backtestLoading ? '分析中...' : '回测' }}</button></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- 回测结果 -->
+                <div v-if="backtestData" class="form-section" style="margin-top:20px;">
+                    <h3>{{ backtestData.ticker }} 回测分析报告</h3>
+                    <div v-if="!backtestData.can_backtest" class="hint" style="color:var(--warning-amber);padding:16px;">
+                        {{ backtestData.message || '还无法进行回测分析' }}
+                        <span v-if="backtestData.reason" style="display:block;font-size:12px;color:var(--steel-slate);margin-top:4px;">{{ backtestData.reason }}</span>
+                    </div>
+                    <div v-else>
+                        <div class="backtest-price-info">
+                            <span>起始价: ${{ backtestData.start_price }}</span>
+                            <span>结束价: ${{ backtestData.end_price }}</span>
+                            <span>交易天数: {{ backtestData.trading_days }}</span>
+                        </div>
+                        <div v-if="backtestReportHtml" class="report-content" style="margin-top:16px;" v-html="backtestReportHtml"></div>
+                    </div>
+                </div>
+
+                <div v-if="portfolioBacktestData" class="form-section" style="margin-top:20px;">
+                    <h3>组合真实持有收益结果</h3>
+                    <div v-if="!portfolioBacktestData.can_backtest" class="hint" style="color:var(--warning-amber);padding:16px;">
+                        {{ portfolioBacktestData.message || '还无法进行组合真实收益评估' }}
+                        <span v-if="portfolioBacktestData.reason" style="display:block;font-size:12px;color:var(--steel-slate);margin-top:4px;">{{ portfolioBacktestData.reason }}</span>
+                    </div>
+                    <div v-else>
+                        <div class="backtest-price-info">
+                            <span>分析起始日: {{ portfolioBacktestData.analysis_start_date || '-' }}</span>
+                            <span>分析日: {{ portfolioBacktestData.analysis_date }}</span>
+                            <span>报告方法: {{ portfolioBacktestData.report_method_label || '-' }}</span>
+                            <span>评估周期: {{ portfolioBacktestData.horizon_label }}</span>
+                            <span>持有起始日: {{ portfolioBacktestData.holding_start_date || portfolioBacktestData.entry_date }}</span>
+                            <span>持有结束日: {{ portfolioBacktestData.holding_end_date || portfolioBacktestData.exit_date }}</span>
+                            <span>交易天数: {{ portfolioBacktestData.trading_days }}</span>
+                            <span>基准: {{ portfolioBacktestData.benchmark_name }}</span>
+                        </div>
+                        <div v-if="portfolioBacktestData.nav_chart" class="portfolio-backtest-chart">
+                            <img :src="'data:image/png;base64,' + portfolioBacktestData.nav_chart" alt="组合净值对比图">
+                        </div>
+                        <div v-if="portfolioBacktestData.drawdown_chart" class="portfolio-backtest-chart" style="margin-top:16px;">
+                            <img :src="'data:image/png;base64,' + portfolioBacktestData.drawdown_chart" alt="组合回撤图">
+                        </div>
+                        <div v-if="portfolioBacktestData.excess_nav_chart" class="portfolio-backtest-chart" style="margin-top:16px;">
+                            <img :src="'data:image/png;base64,' + portfolioBacktestData.excess_nav_chart" alt="组合超额净值图">
+                        </div>
+                        <table class="data-table" style="margin-top:16px;">
+                            <thead>
+                                <tr>
+                                    <th>排名</th><th>组合名称</th><th>参数组合</th><th>分析起始</th><th>报告方法</th><th>持有期收益</th><th>年化</th>
+                                    <th>Sharpe</th><th>Sortino</th><th>最大回撤</th><th>超额收益</th><th>IR</th><th>成本拖累</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="row in portfolioBacktestRows" :key="row.strategy">
+                                    <td>
+                                        <span v-if="row.rank === 1" class="status-badge completed">#1</span>
+                                        <span v-else>{{ row.rank }}</span>
+                                    </td>
+                                    <td style="font-weight:600;">{{ row.strategy }}</td>
+                                    <td>
+                                        <template v-if="row.source.params">
+                                            <template v-if="row.source.params.temperature !== undefined">
+                                                Temperature={{ (row.source.params.temperature || 0).toFixed(2) }}
+                                            </template>
+                                            <template v-else>-</template>
+                                        </template>
+                                        <template v-else>基线</template>
+                                    </td>
+                                    <td>{{ row.source.analysis_start_date || '-' }}</td>
+                                    <td>{{ row.source.method_label || (row.source.task_type ? modeLabel(row.source.task_type) : '基线') }}</td>
+                                    <td :style="{color:(row.metrics.total_return||0)>=0?'var(--signal-green)':'var(--danger-coral)',fontWeight:600}">
+                                        {{ ((row.metrics.total_return || 0) * 100).toFixed(2) }}%
+                                    </td>
+                                    <td>{{ ((row.metrics.annual_return || 0) * 100).toFixed(2) }}%</td>
+                                    <td>{{ (row.metrics.sharpe_ratio || 0).toFixed(3) }}</td>
+                                    <td>{{ (row.metrics.sortino_ratio || 0).toFixed(3) }}</td>
+                                    <td>{{ ((row.metrics.max_drawdown || 0) * 100).toFixed(2) }}%</td>
+                                    <td>{{ ((row.metrics.excess_total_return_vs_benchmark || 0) * 100).toFixed(2) }}%</td>
+                                    <td>{{ (row.metrics.information_ratio_vs_benchmark || 0).toFixed(3) }}</td>
+                                    <td>{{ ((row.metrics.turnover_cost_drag || 0) * 100).toFixed(2) }}%</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 回测历史记录（全量） -->
+                <div v-if="allBacktestHistory.length > 0" class="form-section" style="margin-top:16px;">
+                    <h3>全部回测历史</h3>
+                    <table class="data-table">
+                        <thead><tr>
+                            <th>任务ID</th><th>标的</th><th>CSV文件</th><th>模型</th><th>收益率</th><th>最终资产</th><th>回测时间</th><th>操作</th>
+                        </tr></thead>
+                        <tbody>
+                            <tr v-for="h in allBacktestHistory" :key="h.backtest_id">
+                                <td style="font-family:var(--font-mono);font-size:12px;">{{ h.task_id ? h.task_id.substring(0,8) : '-' }}</td>
+                                <td style="font-family:var(--font-mono);font-weight:600;">{{ h.ticker }}</td>
+                                <td style="font-size:12px;">{{ h.csv_file || '-' }}</td>
+                                <td style="font-size:12px;">{{ h.model || h.provider || '-' }}</td>
+                                <td :style="{color:(h.metrics?.total_return||0)>=0?'var(--signal-green)':'var(--danger-coral)',fontWeight:600}">
+                                    {{ h.metrics?.total_return != null ? (h.metrics.total_return >= 0 ? '+' : '') + h.metrics.total_return.toFixed(2) + '%' : '-' }}
+                                </td>
+                                <td>${{ h.metrics?.final_assets ? h.metrics.final_assets.toLocaleString('en-US',{minimumFractionDigits:2}) : '-' }}</td>
+                                <td style="font-size:12px;color:var(--steel-slate);">{{ h.backtest_at ? h.backtest_at.replace('T',' ').substring(0,19) : '-' }}</td>
+                                <td style="display:flex;gap:4px;">
+                                    <button class="btn btn-secondary" style="padding:4px 12px;font-size:12px;" @click="viewBacktestHistory(h)">查看</button>
+                                    <button class="btn btn-primary" style="padding:4px 12px;font-size:12px;" @click="exportBacktestPdf(h)">导出</button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+                        <div style="margin-right:auto;font-size:12px;color:var(--steel-slate);">
+                            当前已加载 {{ allBacktestHistory.length }} / {{ allBacktestHistoryTotal }} 条回测记录
+                        </div>
+                        <button v-if="allBacktestHistoryHasMore" class="btn btn-secondary" @click="loadMoreAllBacktestHistory()" :disabled="backtestHistoryLoading">
+                            {{ backtestHistoryLoading ? '加载中...' : '加载更早回测' }}
+                        </button>
+                        <div v-else style="font-size:12px;color:var(--steel-slate);">
+                            已加载完全部回测记录
+                        </div>
+                    </div>
+                </div>
+                <div v-else class="empty-state" style="margin-top:16px;">暂无回测历史记录，请先选择任务运行回测</div>
+            </div>
+
+            <!-- 日K线 -->
+            <div v-if="currentPage === 'kline'" class="page" :key="'kline'">
+                <h1>日K线<span class="accent">图表</span></h1>
+                <div class="settings-section" style="max-width:100%;">
+                    <div style="display:flex;gap:10px;align-items:flex-end;">
+                        <div class="form-group" style="flex:0 0 180px;margin-bottom:0;">
+                            <label>预设股票</label>
+                            <select v-model="klineForm.preset" @change="onKlinePresetChange">
+                                <option value="">-- 手动输入 --</option>
+                                <option v-for="(code, name) in klinePresets" :key="name" :value="name">{{ name }} ({{ code }})</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="flex:0 0 140px;margin-bottom:0;">
+                            <label>股票代码</label>
+                            <input v-model="klineForm.ts_code" placeholder="如 000001.SZ">
+                        </div>
+                        <div class="form-group" style="flex:0 0 135px;margin-bottom:0;">
+                            <label>开始日期</label>
+                            <input v-model="klineForm.start_date" type="date">
+                        </div>
+                        <div class="form-group" style="flex:0 0 135px;margin-bottom:0;">
+                            <label>结束日期</label>
+                            <input v-model="klineForm.end_date" type="date">
+                        </div>
+                        <div style="flex:0 0 auto;padding-bottom:1px;">
+                            <button class="btn btn-primary" @click="fetchKlineData" :disabled="klineLoading" style="height:38px;padding:0 20px;">
+                                {{ klineLoading ? '加载中...' : '查询' }}
+                            </button>
+                        </div>
+                    </div>
+                    <div style="display:flex;gap:16px;margin-top:12px;align-items:center;">
+                        <label style="font-size:13px;color:var(--warm-parchment);"><input type="checkbox" v-model="klineForm.show_ma5"> MA5</label>
+                        <label style="font-size:13px;color:var(--warm-parchment);"><input type="checkbox" v-model="klineForm.show_ma10"> MA10</label>
+                        <label style="font-size:13px;color:var(--warm-parchment);"><input type="checkbox" v-model="klineForm.show_ma20"> MA20</label>
+                        <label style="font-size:13px;color:var(--warm-parchment);"><input type="checkbox" v-model="klineForm.show_ma60"> MA60</label>
+                        <label style="font-size:13px;color:var(--warm-parchment);"><input type="checkbox" v-model="klineForm.show_macd"> MACD</label>
+                    </div>
+                </div>
+
+                <div v-if="klineError" style="color:var(--signal-red);margin:12px 0;">{{ klineError }}</div>
+                <div id="kline-chart" style="width:100%;min-height:600px;margin-top:16px;"></div>
+
+                <div v-if="klineData.length" style="margin-top:12px;">
+                    <details>
+                        <summary style="cursor:pointer;color:var(--steel-slate);font-size:14px;">查看原始数据 ({{ klineData.length }} 条)</summary>
+                        <div style="overflow-x:auto;margin-top:8px;">
+                            <table class="data-table" style="font-size:12px;">
+                                <thead><tr><th>日期</th><th>开盘</th><th>最高</th><th>最低</th><th>收盘</th><th>成交量</th><th>成交额</th></tr></thead>
+                                <tbody>
+                                    <tr v-for="row in klineData" :key="row.trade_date">
+                                        <td>{{ row.trade_date }}</td>
+                                        <td>{{ row.open }}</td>
+                                        <td style="color:var(--signal-green);">{{ row.high }}</td>
+                                        <td style="color:var(--signal-red);">{{ row.low }}</td>
+                                        <td :style="{color: row.close >= row.open ? 'var(--signal-green)' : 'var(--signal-red)'}">{{ row.close }}</td>
+                                        <td>{{ (row.vol / 10000).toFixed(0) }}万</td>
+                                        <td>{{ (row.amount / 10000).toFixed(0) }}万</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                </div>
+            </div>
+
+            <!-- 系统设置 -->
+            <div v-if="currentPage === 'settings'" class="page" :key="'settings'">
+                <h1>系统<span class="accent">设置</span></h1>
+                <div class="settings-section">
+                    <h3>API Keys</h3>
+                    <div class="form-group">
+                        <label>智谱 AI API Key</label>
+                        <input v-model="settings.zhipu_api_key" type="password" placeholder="留空使用内置 Key">
+                    </div>
+                    <div class="form-group">
+                        <label>OpenAI API Key</label>
+                        <input v-model="settings.openai_api_key" type="password" placeholder="留空使用内置 Key">
+                    </div>
+                    <div class="form-group">
+                        <label>DeepSeek API Key</label>
+                        <input v-model="settings.deepseek_api_key" type="password" placeholder="留空使用内置 Key">
+                    </div>
+                    <button class="btn btn-primary" @click="saveSettings">保存设置</button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="https://lf26-cdn-tos.bytecdntp.com/cdn/expire-1-M/vue/3.2.31/vue.global.prod.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+    <script>
+        // Vue fallback: 如果字节 CDN 加载失败，尝试 jsdelivr
+        if (typeof Vue === 'undefined') {
+            document.write('<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"><\/script>');
+        }
+    </script>
+    <script src="/js/app.js?v=20260527k6"></script>
+  </body>
+  </html>
