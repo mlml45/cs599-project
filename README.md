@@ -24,7 +24,7 @@ TradingAgents 是一个基于多智能体协作的智能股票分析与投资决
 
 ```
 ├── docs/                        # 项目文档
-│   ├── CS599_大作业报告.pdf       # 最终报告（待生成）
+│   ├── CS599_大作业报告.pdf       # 最终报告
 │   └── architecture.md           # 架构说明
 ├── src/                          # 项目源代码
 │   ├── tradingagents/            # 核心智能体框架
